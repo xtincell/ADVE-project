@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readPublishedBarreDocument } from "@/server/services/brand-node/barre-document";
-import { barreUpstreamUrl } from "@/server/services/brand-node/barre-connection";
+import { barreRelayTimeout, barreUpstreamUrl } from "@/server/services/brand-node/barre-connection";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,7 +31,7 @@ async function serve(request: Request, context: Context) {
     const response = await fetch(barreUpstreamUrl(rel.split("/")), {
       method: request.method, cache: "no-store", redirect: "error",
       headers: request.headers.has("range") ? { range: request.headers.get("range")! } : {},
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(barreRelayTimeout(rel))]),
     });
     const headers = new Headers({ ...PRIVATE, "Content-Security-Policy": CSP });
     for (const key of ["content-type", "content-length", "content-range", "accept-ranges", "etag"])

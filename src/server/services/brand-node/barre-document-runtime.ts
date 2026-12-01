@@ -36,7 +36,7 @@ export async function readBarreDocumentRuntime(): Promise<Bundle> {
   return bundle;
 }
 
-const MEDIA = /\.(?:png|jpe?g|webp|gif|svg|mp4|webm|pdf)$/i;
+const MEDIA = /\.(?:png|jpe?g|webp|gif|svg|mp4|webm|mov|m4v|pdf)$/i;
 export function sharedMediaPath(raw: string): string | null {
   if (!raw || raw.includes("\\") || /[%\u0000-\u001f\u007f]/.test(raw)) return null;
   const rel = raw.replace(/^\/la-barre\//, "");

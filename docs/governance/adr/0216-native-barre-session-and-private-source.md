@@ -32,3 +32,12 @@ L’audit d’adoption de La Barre (constats historique-processus-9, friction-pa
 - Session dont l’équipe n’est pas raccordée : page 403 qui nomme le compte connecté et la personne à contacter, sans relayer la source.
 - Données (`Accept: */*`, JSON, sans Accept) : refus en texte inchangé, que le poste natif lit et que les reçus de livraison attendent (401).
 - La personne à contacter est une configuration d’installation, `PORTFOLIO_BARRE_CONTACT`, jamais un compte lu en base, puisque la page est lisible sans session. À défaut, le contact public de La Fusée déjà donné par la page de mot de passe ; un réglage non vide mais invalide est signalé une fois dans le journal du serveur, sans sa valeur.
+
+## Amendement du 2026-12-01 — les originaux de La Barre
+
+Le chantier S5a de l’audit d’adoption de La Barre (constats friction-parcours-1, fond-metier-6, benchmark-adoption-8 et friction-parcours-7) fait monter les vrais fichiers du poste. Le serveur natif reçoit en flux des originaux jusqu’à 200 Mo, GIF et films QuickTime compris. La décision ci-dessus ne change pas : mêmes contrôles, même ordre, aucune permission, aucun compte ni modèle créé.
+
+- Écriture : `gif`, `mov` et `m4v` s’ajoutent sous `assets/review/`, comme sur le serveur natif. Les deux listes blanches s’élargissent ensemble (contrainte C-6 du plan).
+- Délai : une heure pour un fichier de `assets/review/originaux/`, à l’envoi comme à la lecture, y compris par un lien partagé ; une minute partout ailleurs.
+- L’en-tête `X-La-Barre-Taille` est relayé, pour que le serveur natif refuse un corps abîmé en route. Les cookies ne le sont toujours pas.
+- Hors du relais, deux limites restent à vérifier au déploiement : le délai de réception du serveur Node (cinq minutes par défaut) et celui du proxy d’entrée.

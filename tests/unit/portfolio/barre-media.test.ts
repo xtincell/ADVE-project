@@ -1,0 +1,110 @@
+/**
+ * Les fichiers réels de La Barre à travers le relais (S5a de l’audit d’adoption).
+ *
+ * Le serveur natif reçoit désormais les GIF et les films QuickTime, des originaux
+ * jusqu’à 200 Mo, en flux, avec la taille annoncée par le poste. Le relais doit
+ * suivre (contrainte C-6 du plan) : mêmes formats, la taille transmise, et un
+ * délai long pour `assets/review/originaux/` seulement, à l’envoi comme à la
+ * lecture, y compris par un lien partagé.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), actor: vi.fn(), fetch: vi.fn(), published: vi.fn() }));
+vi.mock("@/lib/auth/config", () => ({ auth: mocks.auth }));
+vi.mock("@/server/services/operator-isolation", () => ({ getOperatorContext: mocks.actor }));
+vi.mock("@/lib/db", () => ({ db: {} }));
+vi.mock("@/server/services/brand-node/barre-document", async (original) => ({
+  ...(await original<typeof import("@/server/services/brand-node/barre-document")>()),
+  readPublishedBarreDocument: mocks.published,
+}));
+import { GET, PUT } from "@/app/la-barre/[[...path]]/route";
+import { GET as GET_SHARED } from "@/app/la-barre/partage/[token]/[[...path]]/route";
+import { BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, barreRelayTimeout } from "@/server/services/brand-node/barre-connection";
+import { cleanBarreDocument, sharedMediaPath } from "@/server/services/brand-node/barre-document-runtime";
+
+const ORIGIN = "https://workspace.example";
+const context = (rel: string) => ({ params: Promise.resolve({ path: rel.split("/") }) });
+const put = (rel: string, headers: Record<string, string> = {}, body: BodyInit = new Uint8Array(4096)) =>
+  PUT(new Request(`${ORIGIN}/la-barre/${rel}`, { method: "PUT", body, headers: { origin: ORIGIN, ...headers } }), context(rel));
+let delays: number[] = [];
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubEnv("PORTFOLIO_BARRE_OPERATOR_IDS", "agency-a");
+  vi.stubEnv("PORTFOLIO_BARRE_UPSTREAM", "http://private-barre:3000");
+  vi.stubEnv("AUTH_URL", ""); vi.stubEnv("NEXTAUTH_URL", "");
+  vi.stubGlobal("fetch", mocks.fetch);
+  mocks.auth.mockResolvedValue({ user: { id: "actor-a" } });
+  mocks.actor.mockResolvedValue({ userId: "actor-a", role: "OPERATOR", operatorId: "agency-a" });
+  mocks.fetch.mockImplementation(async () => new Response('{"ok":true}', { headers: { "Content-Type": "application/json" } }));
+  delays = [];
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => { delays.push(ms); return timeout(ms); });
+});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+describe("La Barre originals through the relay", () => {
+  it.each([["gif", "image/gif"], ["mov", "video/quicktime"], ["m4v", "video/x-m4v"], ["mp4", "video/mp4"], ["pdf", "application/pdf"]])(
+    "forwards a .%s original as is, with the size the workstation announced", async (ext, type) => {
+      const rel = `assets/review/originaux/L-1-f-a.${ext}`;
+      const response = await put(rel, { "content-type": type, "x-la-barre-taille": "4096", cookie: "authjs.session-token=secret" });
+      expect(response.status).toBe(200);
+      expect(mocks.fetch).toHaveBeenCalledTimes(1);
+      const [target, options] = mocks.fetch.mock.calls[0] as [URL, RequestInit];
+      expect(String(target)).toBe(`http://private-barre:3000/${rel}`);
+      expect(options.method).toBe("PUT");
+      const headers = options.headers as Headers;
+      expect([headers.get("content-type"), headers.get("x-la-barre-taille"), headers.get("cookie")]).toEqual([type, "4096", null]);
+    });
+
+  it("accepts a GIF beside the thumbnails too, as La Barre's native server does", async () => {
+    expect((await put("assets/review/livrables/L-1-f-a.gif", { "content-type": "image/gif" })).status).toBe(200);
+  });
+
+  it.each(["assets/review/originaux/page.html", "assets/review/originaux/logo.svg", "assets/review/originaux/outil.exe",
+    "assets/review/originaux/sans-extension", "assets/production/master.mov"])("still refuses to write %s", async (rel) => {
+    const response = await put(rel, { "content-type": "application/octet-stream" });
+    expect([403, 404]).toContain(response.status);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("still keeps writing to the team: a reader cannot send an original", async () => {
+    mocks.actor.mockResolvedValue({ userId: "actor-a", role: "USER", operatorId: "agency-a" });
+    expect((await put("assets/review/originaux/L-1-f-a.mov", { "content-type": "video/quicktime" })).status).toBe(403);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("gives an original an hour, to be sent and to be read, and keeps a minute for everything else", async () => {
+    await put("assets/review/originaux/L-1-f-a.mov", { "content-type": "video/quicktime" });
+    await GET(new Request(`${ORIGIN}/la-barre/assets/review/originaux/L-1-f-a.mov`, { headers: { range: "bytes=0-" } }),
+      context("assets/review/originaux/L-1-f-a.mov"));
+    await put("assets/review/livrables/L-1-f-a.jpg", { "content-type": "image/jpeg" });
+    await GET(new Request(`${ORIGIN}/la-barre/index.html`), context("index.html"));
+    expect(delays).toEqual([BARRE_ORIGINAL_TIMEOUT_MS, BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS]);
+    expect((mocks.fetch.mock.calls[1]![1] as RequestInit & { headers: Headers }).headers.get("range")).toBe("bytes=0-");
+    expect([BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS]).toEqual([3_600_000, 60_000]);
+  });
+
+  it("keeps the long delay to the originals folder itself", () => {
+    expect(barreRelayTimeout("assets/review/originaux/L-1-f-a.mov")).toBe(BARRE_ORIGINAL_TIMEOUT_MS);
+    for (const rel of ["assets/review/originaux/sous/a.mov", "assets/review/originaux-faux/a.mov", "assets/review/a.mov", "depots/base.json"]) {
+      expect(barreRelayTimeout(rel)).toBe(BARRE_RELAY_TIMEOUT_MS);
+    }
+  });
+});
+
+describe("La Barre originals in a shared document", () => {
+  const token = "0123456789abcdef01234567";
+  it("shows a QuickTime film of a published document, read for up to an hour", async () => {
+    const { html, mediaPaths } = cleanBarreDocument('<video src="assets/review/originaux/L-1-f-a.mov"></video><video src="assets/review/originaux/L-1-f-b.m4v"></video>');
+    expect(mediaPaths).toEqual(["assets/review/originaux/L-1-f-a.mov", "assets/review/originaux/L-1-f-b.m4v"]);
+    expect(html).toContain('src="media/assets/review/originaux/L-1-f-a.mov"');
+    expect(sharedMediaPath("assets/review/originaux/outil.exe")).toBeNull();
+    mocks.published.mockResolvedValue({ stylePaths: [], mediaPaths, html, publishedAt: new Date().toISOString() });
+    const path = ["media", "assets", "review", "originaux", "L-1-f-a.mov"];
+    const response = await GET_SHARED(new Request(`${ORIGIN}/la-barre/partage/${token}/${path.join("/")}`, { headers: { range: "bytes=0-1023" } }),
+      { params: Promise.resolve({ token, path }) });
+    expect(response.status).toBe(200);
+    expect(String(mocks.fetch.mock.calls[0]![0])).toBe("http://private-barre:3000/assets/review/originaux/L-1-f-a.mov");
+    expect(delays).toEqual([BARRE_ORIGINAL_TIMEOUT_MS]);
+  });
+});
