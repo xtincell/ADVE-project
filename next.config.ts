@@ -41,6 +41,8 @@ const nextConfig: NextConfig = {
   // A permitted 10 MiB original becomes ~14 MiB in the JSON/base64 envelope.
   // Next's default 10 MiB proxy clone truncated it before the upload handler.
   // Keep the file admission cap unchanged; this bounds only the wire buffer.
+  // The copy is held in memory: La Barre's originals and bases bypass the proxy
+  // instead (src/proxy.ts matcher) rather than raising this limit.
   experimental: { proxyClientMaxBodySize: 16 * 1024 * 1024 },
   /**
    * Phase 16 (ADR-0025) — Anubis providers optionnels.
