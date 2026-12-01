@@ -31,7 +31,8 @@ async function serve(request: Request, context: Context) {
     const response = await fetch(barreUpstreamUrl(rel.split("/")), {
       method: request.method, cache: "no-store", redirect: "error",
       headers: request.headers.has("range") ? { range: request.headers.get("range")! } : {},
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(barreRelayTimeout(rel))]),
+      // No session here and only reading, by ranges: a shorter delay than the team's (ADR-0216).
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(barreRelayTimeout(rel, "shared"))]),
     });
     const headers = new Headers({ ...PRIVATE, "Content-Security-Policy": CSP });
     for (const key of ["content-type", "content-length", "content-range", "accept-ranges", "etag"])

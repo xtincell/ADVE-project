@@ -38,6 +38,7 @@ L’audit d’adoption de La Barre (constats historique-processus-9, friction-pa
 Le chantier S5a de l’audit d’adoption de La Barre (constats friction-parcours-1, fond-metier-6, benchmark-adoption-8 et friction-parcours-7) fait monter les vrais fichiers du poste. Le serveur natif reçoit en flux des originaux jusqu’à 200 Mo, GIF et films QuickTime compris. La décision ci-dessus ne change pas : mêmes contrôles, même ordre, aucune permission, aucun compte ni modèle créé.
 
 - Écriture : `gif`, `mov` et `m4v` s’ajoutent sous `assets/review/`, comme sur le serveur natif. Les deux listes blanches s’élargissent ensemble (contrainte C-6 du plan).
-- Délai : une heure pour un fichier de `assets/review/originaux/`, à l’envoi comme à la lecture, y compris par un lien partagé ; une minute partout ailleurs.
+- Délai : pour un fichier de `assets/review/originaux/`, une heure par la route de l’équipe, à l’envoi comme à la lecture ; une minute partout ailleurs.
+- Lien partagé : dix minutes pour un original, pas une heure. Cette route n’a pas de session : un simple lien ne doit pas tenir une connexion vers le serveur natif aussi longtemps que l’équipe connectée. Elle ne fait que lire, et un lecteur vidéo lit par plages : une coupure lui fait redemander la suite, sans tout reprendre.
 - L’en-tête `X-La-Barre-Taille` est relayé, pour que le serveur natif refuse un corps abîmé en route. Les cookies ne le sont toujours pas.
 - Hors du relais, deux limites restent à vérifier au déploiement : le délai de réception du serveur Node (cinq minutes par défaut) et celui du proxy d’entrée.

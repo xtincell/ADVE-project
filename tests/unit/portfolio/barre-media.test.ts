@@ -4,8 +4,8 @@
  * Le serveur natif reçoit désormais les GIF et les films QuickTime, des originaux
  * jusqu’à 200 Mo, en flux, avec la taille annoncée par le poste. Le relais doit
  * suivre (contrainte C-6 du plan) : mêmes formats, la taille transmise, et un
- * délai long pour `assets/review/originaux/` seulement, à l’envoi comme à la
- * lecture, y compris par un lien partagé.
+ * délai long pour `assets/review/originaux/` seulement : une heure pour l’équipe,
+ * dix minutes pour un lien partagé, qui ne fait que lire.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), actor: vi.fn(), fetch: vi.fn(), published: vi.fn() }));
@@ -18,7 +18,7 @@ vi.mock("@/server/services/brand-node/barre-document", async (original) => ({
 }));
 import { GET, PUT } from "@/app/la-barre/[[...path]]/route";
 import { GET as GET_SHARED } from "@/app/la-barre/partage/[token]/[[...path]]/route";
-import { BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, barreRelayTimeout } from "@/server/services/brand-node/barre-connection";
+import { BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, BARRE_SHARED_ORIGINAL_TIMEOUT_MS, barreRelayTimeout } from "@/server/services/brand-node/barre-connection";
 import { cleanBarreDocument, sharedMediaPath } from "@/server/services/brand-node/barre-document-runtime";
 
 const ORIGIN = "https://workspace.example";
@@ -86,15 +86,17 @@ describe("La Barre originals through the relay", () => {
 
   it("keeps the long delay to the originals folder itself", () => {
     expect(barreRelayTimeout("assets/review/originaux/L-1-f-a.mov")).toBe(BARRE_ORIGINAL_TIMEOUT_MS);
+    expect(barreRelayTimeout("assets/review/originaux/L-1-f-a.mov", "shared")).toBe(BARRE_SHARED_ORIGINAL_TIMEOUT_MS);
     for (const rel of ["assets/review/originaux/sous/a.mov", "assets/review/originaux-faux/a.mov", "assets/review/a.mov", "depots/base.json"]) {
       expect(barreRelayTimeout(rel)).toBe(BARRE_RELAY_TIMEOUT_MS);
+      expect(barreRelayTimeout(rel, "shared")).toBe(BARRE_RELAY_TIMEOUT_MS);
     }
   });
 });
 
 describe("La Barre originals in a shared document", () => {
   const token = "0123456789abcdef01234567";
-  it("shows a QuickTime film of a published document, read for up to an hour", async () => {
+  it("shows a QuickTime film of a published document, read for up to ten minutes without a session", async () => {
     const { html, mediaPaths } = cleanBarreDocument('<video src="assets/review/originaux/L-1-f-a.mov"></video><video src="assets/review/originaux/L-1-f-b.m4v"></video>');
     expect(mediaPaths).toEqual(["assets/review/originaux/L-1-f-a.mov", "assets/review/originaux/L-1-f-b.m4v"]);
     expect(html).toContain('src="media/assets/review/originaux/L-1-f-a.mov"');
@@ -105,6 +107,7 @@ describe("La Barre originals in a shared document", () => {
       { params: Promise.resolve({ token, path }) });
     expect(response.status).toBe(200);
     expect(String(mocks.fetch.mock.calls[0]![0])).toBe("http://private-barre:3000/assets/review/originaux/L-1-f-a.mov");
-    expect(delays).toEqual([BARRE_ORIGINAL_TIMEOUT_MS]);
+    expect(delays).toEqual([BARRE_SHARED_ORIGINAL_TIMEOUT_MS]);
+    expect([BARRE_SHARED_ORIGINAL_TIMEOUT_MS < BARRE_ORIGINAL_TIMEOUT_MS, BARRE_SHARED_ORIGINAL_TIMEOUT_MS]).toEqual([true, 600_000]);
   });
 });

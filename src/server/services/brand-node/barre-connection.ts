@@ -20,15 +20,22 @@ export function barreUpstreamUrl(path: string[]) {
 }
 
 /**
- * Relay delay for a native path. An original (a review film up to 200 MB, an
- * animated GIF, a BAT PDF) is sent from a slow uplink or read back by a video
- * player: a minute cuts it. Only `assets/review/originaux/` gets the long delay
- * (one hour, La Barre's own reception delay); everything else keeps 60 s.
+ * Relay delay for a native path. An original (a review film, an animated GIF,
+ * a BAT PDF) is read back by a video player or sent from a slow uplink: a
+ * minute cuts it. Only `assets/review/originaux/` gets a long delay; everything
+ * else keeps 60 s. The team's route allows one hour (La Barre's own reception
+ * delay). It fully applies to reading: a send is first bounded by Next's Node
+ * server, which ends any request body still arriving after 300 s
+ * (`requestTimeout`, not set by the standalone server), and by the entry
+ * proxy's read timeout. A shared link has no session and only reads, by
+ * ranges: ten minutes.
  */
 export const BARRE_RELAY_TIMEOUT_MS = 60_000;
 export const BARRE_ORIGINAL_TIMEOUT_MS = 3_600_000;
-export function barreRelayTimeout(rel: string) {
-  return /^assets\/review\/originaux\/[^/]+$/.test(rel) ? BARRE_ORIGINAL_TIMEOUT_MS : BARRE_RELAY_TIMEOUT_MS;
+export const BARRE_SHARED_ORIGINAL_TIMEOUT_MS = 600_000;
+export function barreRelayTimeout(rel: string, reader: "team" | "shared" = "team") {
+  if (!/^assets\/review\/originaux\/[^/]+$/.test(rel)) return BARRE_RELAY_TIMEOUT_MS;
+  return reader === "shared" ? BARRE_SHARED_ORIGINAL_TIMEOUT_MS : BARRE_ORIGINAL_TIMEOUT_MS;
 }
 
 /** Business source identity stays stable across a deployment's restoration. */

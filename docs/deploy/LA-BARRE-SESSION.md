@@ -25,7 +25,7 @@ ADR-0216, 486 livrée le 16 octobre : session native, source privée et redirect
 
 ## Originaux de La Barre (S5a, v6.27.592)
 
-- Le relais écrit aussi les GIF et les films `.mov` et `.m4v` sous `assets/review/`. Il laisse une heure à un fichier de `assets/review/originaux/`, à l’envoi comme à la lecture ; une minute ailleurs. Il relaie `X-La-Barre-Taille`.
+- Le relais écrit aussi les GIF et les films `.mov` et `.m4v` sous `assets/review/`. Il laisse une heure à un fichier de `assets/review/originaux/` par la route de l’équipe, à l’envoi comme à la lecture ; dix minutes par un lien partagé, qui n’a pas de session et ne fait que lire ; une minute ailleurs. Il relaie `X-La-Barre-Taille`.
 - Ordre : ce publisher d’abord, le serveur natif `adoption/21-fichiers` ensuite. Vérifier, sur l’installation, le délai de réception du serveur Node (cinq minutes par défaut) et celui du proxy d’entrée (60 s de lecture par défaut sous Traefik v3) : au-delà, un envoi est coupé avant le relais.
 - Le volume review reçoit des originaux jusqu’à 200 Mo, sans rétention automatique côté natif : surveiller sa taille.
 
