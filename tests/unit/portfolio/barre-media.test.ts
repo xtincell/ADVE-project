@@ -4,8 +4,8 @@
  * Le serveur natif reçoit désormais les GIF et les films QuickTime, des originaux
  * jusqu’à 200 Mo, en flux, avec la taille annoncée par le poste. Le relais doit
  * suivre (contrainte C-6 du plan) : mêmes formats, la taille transmise, et un
- * délai long pour `assets/review/originaux/` seulement : une heure pour l’équipe,
- * dix minutes pour un lien partagé, qui ne fait que lire.
+ * délai long pour `assets/review/originaux/` et `assets/review/preuves/` seulement :
+ * une heure pour l’équipe, dix minutes pour un lien partagé, qui ne fait que lire.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), actor: vi.fn(), fetch: vi.fn(), published: vi.fn() }));
@@ -73,21 +73,26 @@ describe("La Barre originals through the relay", () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
-  it("gives an original an hour, to be sent and to be read, and keeps a minute for everything else", async () => {
+  it("gives an original or a proof an hour, to be sent and to be read, and keeps a minute for everything else", async () => {
     await put("assets/review/originaux/L-1-f-a.mov", { "content-type": "video/quicktime" });
     await GET(new Request(`${ORIGIN}/la-barre/assets/review/originaux/L-1-f-a.mov`, { headers: { range: "bytes=0-" } }),
       context("assets/review/originaux/L-1-f-a.mov"));
     await put("assets/review/livrables/L-1-f-a.jpg", { "content-type": "image/jpeg" });
     await GET(new Request(`${ORIGIN}/la-barre/index.html`), context("index.html"));
-    expect(delays).toEqual([BARRE_ORIGINAL_TIMEOUT_MS, BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS]);
+    await put("assets/review/preuves/preuve-a.pdf", { "content-type": "application/pdf" });
+    expect(delays).toEqual([BARRE_ORIGINAL_TIMEOUT_MS, BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, BARRE_ORIGINAL_TIMEOUT_MS]);
     expect((mocks.fetch.mock.calls[1]![1] as RequestInit & { headers: Headers }).headers.get("range")).toBe("bytes=0-");
     expect([BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS]).toEqual([3_600_000, 60_000]);
   });
 
-  it("keeps the long delay to the originals folder itself", () => {
-    expect(barreRelayTimeout("assets/review/originaux/L-1-f-a.mov")).toBe(BARRE_ORIGINAL_TIMEOUT_MS);
-    expect(barreRelayTimeout("assets/review/originaux/L-1-f-a.mov", "shared")).toBe(BARRE_SHARED_ORIGINAL_TIMEOUT_MS);
-    for (const rel of ["assets/review/originaux/sous/a.mov", "assets/review/originaux-faux/a.mov", "assets/review/a.mov", "depots/base.json"]) {
+  it("keeps the long delay to the originals and proofs folders themselves", () => {
+    // A proof (the PDF of a delivery note, a signed BAT) is accepted up to 24 MB by La Barre: a minute would cut it too.
+    for (const rel of ["assets/review/originaux/L-1-f-a.mov", "assets/review/preuves/preuve-a.pdf"]) {
+      expect(barreRelayTimeout(rel)).toBe(BARRE_ORIGINAL_TIMEOUT_MS);
+      expect(barreRelayTimeout(rel, "shared")).toBe(BARRE_SHARED_ORIGINAL_TIMEOUT_MS);
+    }
+    for (const rel of ["assets/review/originaux/sous/a.mov", "assets/review/originaux-faux/a.mov", "assets/review/preuves/sous/a.pdf",
+      "assets/review/preuves-faux/a.pdf", "assets/review/livrables/L-1-f-a.jpg", "assets/review/a.mov", "depots/base.json"]) {
       expect(barreRelayTimeout(rel)).toBe(BARRE_RELAY_TIMEOUT_MS);
       expect(barreRelayTimeout(rel, "shared")).toBe(BARRE_RELAY_TIMEOUT_MS);
     }
