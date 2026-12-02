@@ -38,6 +38,45 @@ export function barreRelayTimeout(rel: string, reader: "team" | "shared" = "team
   return reader === "shared" ? BARRE_SHARED_ORIGINAL_TIMEOUT_MS : BARRE_ORIGINAL_TIMEOUT_MS;
 }
 
+/**
+ * A relayed body that ends at the relay's deadline. Node's fetch follows the
+ * signal it was given only while its internal Request is alive: once the route
+ * has returned the upstream body, garbage collection can drop that link, and a
+ * slow film then streams past its delay (none of twelve relays cut under
+ * Node 22 with a forced collection). The signal still bounds the wait for the
+ * headers; the body carries its own timer. At `deadline` the upstream reader is
+ * cancelled and the response ends in error; a reader that goes away cancels it.
+ */
+export function barreRelayBody(body: ReadableStream<Uint8Array> | null, deadline: number): ReadableStream<Uint8Array> | null {
+  if (!body) return null;
+  const reader = body.getReader();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ended = false;
+  const end = () => { ended = true; clearTimeout(timer); };
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      timer = setTimeout(() => {
+        if (ended) return;
+        end();
+        const reason = new DOMException("La Barre did not answer within the relay delay.", "TimeoutError");
+        controller.error(reason);
+        reader.cancel(reason).catch(() => undefined);
+      }, Math.max(0, deadline - Date.now()));
+      // The server keeps running anyway; an unread body must not hold a test or a shutdown for an hour.
+      (timer as { unref?: () => void }).unref?.();
+    },
+    async pull(controller) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try { chunk = await reader.read(); }
+      catch (error) { if (!ended) { end(); controller.error(error); } return; }
+      if (ended) return;
+      if (chunk.done) { end(); controller.close(); }
+      else controller.enqueue(chunk.value);
+    },
+    cancel(reason) { end(); return reader.cancel(reason); },
+  });
+}
+
 /** Business source identity stays stable across a deployment's restoration. */
 export function barreBinding() {
   const instance = process.env.PORTFOLIO_BARRE_INSTANCE ?? PORTFOLIO_BARRE_INSTANCE;

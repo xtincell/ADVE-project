@@ -1,6 +1,6 @@
 import { auth } from "@/lib/auth/config";
 import { getOperatorContext } from "@/server/services/operator-isolation";
-import { barreRelayTimeout, barreUpstreamUrl, canAccessBarre } from "@/server/services/brand-node/barre-connection";
+import { barreRelayBody, barreRelayTimeout, barreUpstreamUrl, canAccessBarre } from "@/server/services/brand-node/barre-connection";
 import { getBarreBrandContext } from "@/server/services/brand-node/barre-context";
 import { barrePublicationInput, publishBarreDocument } from "@/server/services/brand-node/barre-document";
 import { barreReviewInput, receiveBarreCampaignReview } from "@/server/services/brand-node/barre-review";
@@ -121,9 +121,11 @@ async function serve(request: Request, context: Context) {
       if (value !== null) headers.set(key, value);
     }
     // Native revision checks and byte streams stay in La Barre. Never forward session cookies.
+    // The signal bounds the wait for the headers; the body carries the same deadline (barreRelayBody).
+    const delay = barreRelayTimeout(rel), deadline = Date.now() + delay;
     const options: RequestInit & { duplex?: "half" } = {
       method: request.method, headers, redirect: "error", cache: "no-store",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(barreRelayTimeout(rel))]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(delay)]),
       ...(!readOnly ? { body: request.body, duplex: "half" as const } : {}),
     };
     const upstream = await fetch(target, options);
@@ -132,7 +134,7 @@ async function serve(request: Request, context: Context) {
       const value = upstream.headers.get(key);
       if (value !== null) responseHeaders.set(key, value);
     }
-    return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: responseHeaders });
+    return new Response(request.method === "HEAD" ? null : barreRelayBody(upstream.body, deadline), { status: upstream.status, headers: responseHeaders });
   } catch {
     return message("La Barre est momentanément indisponible. Votre travail reste dans son outil d’origine.", 503);
   }

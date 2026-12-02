@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readPublishedBarreDocument } from "@/server/services/brand-node/barre-document";
-import { barreRelayTimeout, barreUpstreamUrl } from "@/server/services/brand-node/barre-connection";
+import { barreRelayBody, barreRelayTimeout, barreUpstreamUrl } from "@/server/services/brand-node/barre-connection";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,16 +28,18 @@ async function serve(request: Request, context: Context) {
     const allowed = path[0] === "media" ? document.mediaPaths.includes(rel)
       : document.stylePaths.includes(rel) || /^styles\/polices\/[a-zA-Z0-9_-]+\.woff2?$/.test(rel);
     if (!allowed) return refused();
+    // No session here and only reading, by ranges: a shorter delay than the team's (ADR-0216).
+    // The signal bounds the wait for the headers; the body carries the same deadline (barreRelayBody).
+    const delay = barreRelayTimeout(rel, "shared"), deadline = Date.now() + delay;
     const response = await fetch(barreUpstreamUrl(rel.split("/")), {
       method: request.method, cache: "no-store", redirect: "error",
       headers: request.headers.has("range") ? { range: request.headers.get("range")! } : {},
-      // No session here and only reading, by ranges: a shorter delay than the team's (ADR-0216).
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(barreRelayTimeout(rel, "shared"))]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(delay)]),
     });
     const headers = new Headers({ ...PRIVATE, "Content-Security-Policy": CSP });
     for (const key of ["content-type", "content-length", "content-range", "accept-ranges", "etag"])
       if (response.headers.has(key)) headers.set(key, response.headers.get(key)!);
-    return new Response(request.method === "HEAD" ? null : response.body, { status: response.status, headers });
+    return new Response(request.method === "HEAD" ? null : barreRelayBody(response.body, deadline), { status: response.status, headers });
   } catch {
     return new Response("Le document n’a pas pu être relu. Réessayez depuis ce même lien.", { status: 503, headers: { ...PRIVATE, "Content-Security-Policy": CSP } });
   }

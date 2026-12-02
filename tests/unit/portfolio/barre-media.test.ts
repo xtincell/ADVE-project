@@ -18,7 +18,7 @@ vi.mock("@/server/services/brand-node/barre-document", async (original) => ({
 }));
 import { GET, PUT } from "@/app/la-barre/[[...path]]/route";
 import { GET as GET_SHARED } from "@/app/la-barre/partage/[token]/[[...path]]/route";
-import { BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, BARRE_SHARED_ORIGINAL_TIMEOUT_MS, barreRelayTimeout } from "@/server/services/brand-node/barre-connection";
+import { BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, BARRE_SHARED_ORIGINAL_TIMEOUT_MS, barreRelayBody, barreRelayTimeout } from "@/server/services/brand-node/barre-connection";
 import { cleanBarreDocument, sharedMediaPath } from "@/server/services/brand-node/barre-document-runtime";
 
 const ORIGIN = "https://workspace.example";
@@ -40,7 +40,7 @@ beforeEach(() => {
   const timeout = AbortSignal.timeout.bind(AbortSignal);
   vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => { delays.push(ms); return timeout(ms); });
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("La Barre originals through the relay", () => {
   it.each([["gif", "image/gif"], ["mov", "video/quicktime"], ["m4v", "video/x-m4v"], ["mp4", "video/mp4"], ["pdf", "application/pdf"]])(
@@ -109,5 +109,60 @@ describe("La Barre originals in a shared document", () => {
     expect(String(mocks.fetch.mock.calls[0]![0])).toBe("http://private-barre:3000/assets/review/originaux/L-1-f-a.mov");
     expect(delays).toEqual([BARRE_SHARED_ORIGINAL_TIMEOUT_MS]);
     expect([BARRE_SHARED_ORIGINAL_TIMEOUT_MS < BARRE_ORIGINAL_TIMEOUT_MS, BARRE_SHARED_ORIGINAL_TIMEOUT_MS]).toEqual([true, 600_000]);
+  });
+});
+
+describe("the relay's deadline, carried by the body itself", () => {
+  // Node's fetch can lose the link between its signal and a body still streaming once the route
+  // has returned (garbage collection of its internal Request). A film that ignores every signal
+  // must therefore end at its deadline through the body the route hands back.
+  const film = () => {
+    const cancelled = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(1024)); }, cancel: cancelled });
+    return { body, cancelled };
+  };
+  async function readUntilDeadline(response: Response, delay: number) {
+    const reader = response.body!.getReader();
+    expect((await reader.read()).value).toHaveLength(1024);
+    let settled = false;
+    const outcome = reader.read().then(() => "more bytes", (error: DOMException) => error.name).finally(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(delay - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    return outcome;
+  }
+
+  it("ends a film still streaming to the team after an hour, and stops reading La Barre", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { body, cancelled } = film();
+    mocks.fetch.mockResolvedValue(new Response(body, { headers: { "content-type": "video/quicktime" } }));
+    const rel = "assets/review/originaux/L-1-f-a.mov";
+    const response = await GET(new Request(`${ORIGIN}/la-barre/${rel}`, { headers: { range: "bytes=0-" } }), context(rel));
+    expect(await readUntilDeadline(response, BARRE_ORIGINAL_TIMEOUT_MS)).toBe("TimeoutError");
+    expect(cancelled).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a film still streaming through a shared link after ten minutes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { body, cancelled } = film();
+    mocks.fetch.mockResolvedValue(new Response(body, { headers: { "content-type": "video/quicktime" } }));
+    const token = "0123456789abcdef01234567", path = ["media", "assets", "review", "originaux", "L-1-f-a.mov"];
+    mocks.published.mockResolvedValue({ stylePaths: [], mediaPaths: [path.slice(1).join("/")], html: "", publishedAt: new Date().toISOString() });
+    const response = await GET_SHARED(new Request(`${ORIGIN}/la-barre/partage/${token}/${path.join("/")}`), { params: Promise.resolve({ token, path }) });
+    expect(await readUntilDeadline(response, BARRE_SHARED_ORIGINAL_TIMEOUT_MS)).toBe("TimeoutError");
+    expect(cancelled).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes a body through whole and leaves no timer once it has ended or been cancelled", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const whole = barreRelayBody(new Response("La Barre").body, Date.now() + BARRE_RELAY_TIMEOUT_MS);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(await new Response(whole).text()).toBe("La Barre");
+    expect(vi.getTimerCount()).toBe(0);
+    const { body, cancelled } = film();
+    const left = barreRelayBody(body, Date.now() + BARRE_ORIGINAL_TIMEOUT_MS)!;
+    await left.cancel("closed");
+    expect([cancelled.mock.calls[0]?.[0], vi.getTimerCount()]).toEqual(["closed", 0]);
+    expect(barreRelayBody(null, Date.now())).toBeNull();
   });
 });
