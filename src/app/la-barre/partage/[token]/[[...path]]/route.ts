@@ -7,6 +7,13 @@ export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ token: string; path?: string[] }> };
 const PRIVATE = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow" };
 const CSP = "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; script-src 'none'";
+// The shell's only script. A film the browser cannot play (a ProRes .mov outside Safari, a link
+// renewed meanwhile) otherwise leaves a dead player without a word: a sentence follows it.
+const UNREADABLE_FILM = "Ce film ne se lit pas dans ce navigateur. Demandez à l’agence une version en .mp4, ou réessayez depuis ce même lien.";
+const SHELL_SCRIPT = "document.getElementById('imprimer-document').addEventListener('click',function(){window.print()});" +
+  `function illisible(v){if(v.getAttribute('data-illisible'))return;v.setAttribute('data-illisible','1');var p=document.createElement('p');p.className='pt-film-illisible';p.setAttribute('role','status');p.textContent=${JSON.stringify(UNREADABLE_FILM)};v.insertAdjacentElement('afterend',p)}` +
+  "document.addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='SOURCE'&&!(t.nextElementSibling&&t.nextElementSibling.tagName==='SOURCE'))t=t.parentElement;if(t&&t.tagName==='VIDEO')illisible(t)},true);" +
+  "Array.prototype.forEach.call(document.querySelectorAll('video'),function(v){if(v.error)illisible(v)});";
 const refused = () => new Response("Ce lien ne donne pas accès à un document publié. Il a pu être renouvelé ou révoqué.", { status: 404, headers: { ...PRIVATE, "Content-Security-Policy": CSP } });
 
 async function serve(request: Request, context: Context) {
@@ -21,7 +28,7 @@ async function serve(request: Request, context: Context) {
       const nonce = randomBytes(18).toString("base64");
       const styles = document.stylePaths.map((p) => `<link rel="stylesheet" href="${p.split("/").map(encodeURIComponent).join("/")}">`).join("");
       const date = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short", timeZone: "Africa/Douala" }).format(new Date(document.publishedAt));
-      const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Document partagé — La Barre</title>${styles}</head><body data-vue="partage" style="display:block"><div class="pt-page" style="padding-bottom:0"><div class="pt-tete"><p>Édition partagée le ${date}</p><div class="pt-tete-d"><button id="imprimer-document" type="button" class="b">Imprimer ce document</button></div></div></div><main>${document.html}</main><script nonce="${nonce}">document.getElementById('imprimer-document').addEventListener('click',function(){window.print()});</script></body></html>`;
+      const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Document partagé — La Barre</title>${styles}</head><body data-vue="partage" style="display:block"><div class="pt-page" style="padding-bottom:0"><div class="pt-tete"><p>Édition partagée le ${date}</p><div class="pt-tete-d"><button id="imprimer-document" type="button" class="b">Imprimer ce document</button></div></div></div><main>${document.html}</main><script nonce="${nonce}">${SHELL_SCRIPT}</script></body></html>`;
       return new Response(request.method === "HEAD" ? null : html, { headers: { ...PRIVATE, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": CSP.replace("script-src 'none'", `script-src 'nonce-${nonce}'`) } });
     }
     const rel = path[0] === "media" ? path.slice(1).join("/") : path.join("/");

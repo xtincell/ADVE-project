@@ -7,6 +7,7 @@
  * délai long pour `assets/review/originaux/` et `assets/review/preuves/` seulement :
  * une heure pour l’équipe, dix minutes pour un lien partagé, qui ne fait que lire.
  */
+import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), actor: vi.fn(), fetch: vi.fn(), published: vi.fn() }));
 vi.mock("@/lib/auth/config", () => ({ auth: mocks.auth }));
@@ -114,6 +115,33 @@ describe("La Barre originals in a shared document", () => {
     expect(String(mocks.fetch.mock.calls[0]![0])).toBe("http://private-barre:3000/assets/review/originaux/L-1-f-a.mov");
     expect(delays).toEqual([BARRE_SHARED_ORIGINAL_TIMEOUT_MS]);
     expect([BARRE_SHARED_ORIGINAL_TIMEOUT_MS < BARRE_ORIGINAL_TIMEOUT_MS, BARRE_SHARED_ORIGINAL_TIMEOUT_MS]).toEqual([true, 600_000]);
+  });
+
+  it("says, under a film the browser cannot play, what to ask the agency for", async () => {
+    // A ProRes .mov plays in Safari only: elsewhere the player stays dead, without a word.
+    mocks.published.mockResolvedValue({ stylePaths: [], mediaPaths: [], publishedAt: new Date().toISOString(),
+      html: '<video src="media/assets/review/originaux/L-1-f-a.mov"></video><p>Suite</p>' +
+        '<video><source src="media/assets/review/originaux/L-1-f-b.mov"><source src="media/assets/review/originaux/L-1-f-b.m4v"></video>' });
+    const response = await GET_SHARED(new Request(`${ORIGIN}/la-barre/partage/${token}/document`), { params: Promise.resolve({ token, path: ["document"] }) });
+    const page = await response.text();
+    const nonce = /script-src 'nonce-([^']+)'/.exec(response.headers.get("content-security-policy") ?? "")?.[1];
+    expect(page.match(/<script\b[^>]*>/g)).toEqual([`<script nonce="${nonce}">`]);
+    const dom = new JSDOM(page, { runScripts: "dangerously" });
+    try {
+      const { document, Event } = dom.window;
+      const [film, other] = [...document.querySelectorAll("video")];
+      const [first, last] = [...other!.querySelectorAll("source")];
+      film!.dispatchEvent(new Event("error"));
+      film!.dispatchEvent(new Event("error"));
+      first!.dispatchEvent(new Event("error"));
+      expect(other!.nextElementSibling).toBeNull();
+      last!.dispatchEvent(new Event("error"));
+      const said = [...document.querySelectorAll(".pt-film-illisible")];
+      expect(said.map((p) => [p.previousElementSibling, p.textContent, p.getAttribute("role")])).toEqual([
+        [film, "Ce film ne se lit pas dans ce navigateur. Demandez à l’agence une version en .mp4, ou réessayez depuis ce même lien.", "status"],
+        [other, "Ce film ne se lit pas dans ce navigateur. Demandez à l’agence une version en .mp4, ou réessayez depuis ce même lien.", "status"],
+      ]);
+    } finally { dom.window.close(); }
   });
 });
 
