@@ -57,6 +57,8 @@ const EXTRA_FILES = [
   // Page d'entrée de La Barre, lue sans être connecté (refus de connexion et d'équipe).
   join(ROOT, "src/app/la-barre/access-page.ts"),
   join(ROOT, "src/app/la-barre/partage/[token]/[[...path]]/route.ts"),
+  // Lien de revue client : page publiée pour le client, refus lus par l'agence.
+  join(ROOT, "src/server/services/brand-node/barre-revue.ts"),
   join(ROOT, "src/server/services/brand-node/barre-context.ts"),
   join(ROOT, "src/server/services/brand-node/barre-document.ts"),
   join(ROOT, "src/server/services/brand-node/barre-document-runtime.ts"),
