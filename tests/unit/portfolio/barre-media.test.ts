@@ -208,9 +208,9 @@ describe("La Barre originals in a shared document", () => {
 });
 
 describe("the relay's deadline, carried by the body itself", () => {
-  // Node's fetch can lose the link between its signal and a body still streaming once the route
-  // has returned (garbage collection of its internal Request). A film that ignores every signal
-  // must therefore end at its deadline through the body the route hands back.
+  // A relayed film was seen streaming past the signal given to fetch (Chrome recette: 13.1 s for 4 s);
+  // the cause is not established. A film that ignores every signal must therefore end at its
+  // deadline through the body the route hands back.
   const film = () => {
     const cancelled = vi.fn();
     const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(1024)); }, cancel: cancelled });

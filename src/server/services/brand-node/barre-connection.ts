@@ -47,13 +47,16 @@ export function barreRelayTimeout(rel: string, reader: "team" | "shared" = "team
 }
 
 /**
- * A relayed body that ends at the relay's deadline. Node's fetch follows the
- * signal it was given only while its internal Request is alive: once the route
- * has returned the upstream body, garbage collection can drop that link, and a
- * slow film then streams past its delay (none of twelve relays cut under
- * Node 22 with a forced collection). The signal still bounds the wait for the
- * headers; the body carries its own timer. At `deadline` the upstream reader is
- * cancelled and the response ends in error; a reader that goes away cancels it.
+ * A relayed body that ends at the relay's deadline, whatever happens to the
+ * signal given to `fetch`. What was seen, not explained: in the Chrome recette
+ * of 2 December, a shared film relayed with a 4 s delay kept streaming for
+ * 13.1 s; a probe under Node 22.20 with a forced collection between reads saw
+ * none of six relays cut (one of one without the collection); three later
+ * probes of the same form (undici alone, behind an HTTP server, under memory
+ * pressure) cut every time. The cause is not established, and this bound does
+ * not depend on it. The signal still bounds the wait for the headers; the body
+ * carries its own timer. At `deadline` the upstream reader is cancelled and the
+ * response ends in error; a reader that goes away cancels it.
  */
 export function barreRelayBody(body: ReadableStream<Uint8Array> | null, deadline: number): ReadableStream<Uint8Array> | null {
   if (!body) return null;
