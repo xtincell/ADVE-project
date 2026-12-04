@@ -1,10 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ nodes: vi.fn(), pillars: vi.fn(), access: vi.fn() }));
 vi.mock("@/lib/db", () => ({ db: { brandNode: { findMany: mocks.nodes }, pillar: { findMany: mocks.pillars } } }));
 vi.mock("@/server/services/operator-isolation", () => ({ canAccessStrategy: mocks.access }));
 import { getBarreBrandContext, resolveBarreBrands } from "@/server/services/brand-node/barre-context";
 import { barreDocumentGrant } from "@/server/services/brand-node/barre-document";
-import { cleanBarreDocument, sharedMediaPath } from "@/server/services/brand-node/barre-document-runtime";
+import { cleanBarreDocument, compileBarreDocument, readBarreDocumentRuntime, sharedMediaPath } from "@/server/services/brand-node/barre-document-runtime";
 
 const actor = { userId: "u", role: "OPERATOR", operatorId: "team" };
 const node = { id: "node", name: "SPAWT", operatorId: "team", strategyId: "current", sourceRefs: [
@@ -14,7 +16,7 @@ beforeEach(() => {
   vi.resetAllMocks(); mocks.nodes.mockResolvedValue([node]); mocks.access.mockResolvedValue(true);
   mocks.pillars.mockResolvedValue([{ id: "p", key: "a", currentVersion: 11, content: { prophecy: { vision: "Une ville vivante", horizon: "2029" } }, fieldCertainty: null, updatedAt: new Date("2026-10-16T00:00:00Z") }]);
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("native readers use current authorized brand sources", () => {
   it("uses the attached current strategy, exact typed value/version and the native access check", async () => {
@@ -87,5 +89,54 @@ describe("one published document is not a corpus or private pillar grant", () =>
   });
   it.each(["depots/beignet-paradise.json", "assets/production/master.jpg", "assets/../secret.pdf", "assets/%2e%2e/secret.pdf", "https://other.invalid/private.jpg"])("refuses non-document file %s", (path) => {
     expect(sharedMediaPath(path)).toBeNull();
+  });
+});
+
+describe("the document compiler runs every script La Barre's page loads, in its order", () => {
+  // Exact copy of La Barre's index.html (main 3599776f). Since 19 October it loads
+  // app/ateliers/approches/raccord.js, whose APPROCHES_CONTEXT app/approches.js reads as it
+  // loads: a compiler that skipped the subfolder stopped on a ReferenceError, for every document.
+  const INDEX = readFileSync(join(__dirname, "../../fixtures/la-barre/index.html"), "utf8");
+  // Stand-ins for the native scripts this test needs; every other script is empty.
+  const NATIVE: Record<string, string> = {
+    "app/ateliers/approches/raccord.js": "window.APPROCHES_CONTEXT = { schema: 'la-barre-approches-v1' };",
+    "app/approches.js": "window.APPROCHES = { contrat: APPROCHES_CONTEXT.schema };",
+    "app/depot.js": "window.DEPOT = { charger: function () { this.base = JSON.parse(localStorage.getItem('la-barre')); return true; }," +
+      " trouve: function (c, id) { return this.base[c].find(function (x) { return x.id === id; }); } };",
+    "app/vault.js": "window.VAULT = { connecter: function () {} };",
+    "app/partage.js": "window.PARTAGE = { page: function (root) { root.innerHTML = '<h1>Présentation</h1><p>' + APPROCHES.contrat + '</p>'; } };",
+  };
+  function serveNative(index: string, hash: string) {
+    const asked: string[] = [];
+    vi.stubEnv("PORTFOLIO_BARRE_UPSTREAM", "http://private-barre:3000/");
+    vi.stubGlobal("fetch", vi.fn(async (target: URL) => {
+      const rel = decodeURIComponent(new URL(String(target)).pathname.slice(1));
+      asked.push(rel);
+      return new Response(rel === "index.html" ? index : NATIVE[rel] ?? "", { headers: { "x-la-barre-runtime": hash } });
+    }));
+    return asked;
+  }
+  const context = { generatedAt: "2026-12-04T00:00:00.000Z", sharingMode: "DOCUMENT_V2" as const, brands: {}, issues: [] };
+
+  it("loads the approaches contract kept in a subfolder, just before the screen that reads it, and compiles", async () => {
+    const asked = serveNative(INDEX, "a".repeat(64));
+    const runtime = await readBarreDocumentRuntime();
+    const scripts = asked.slice(1);
+    const inPage = [...INDEX.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]!);
+    expect(scripts).toEqual(inPage.filter((file) => file !== "app/application.js"));
+    expect([scripts.length, runtime.scripts.length, inPage.length]).toEqual([114, 114, 115]);
+    expect(scripts.indexOf("app/ateliers/approches/raccord.js")).toBe(scripts.indexOf("app/approches.js") - 1);
+    const data = { projets: [{ id: "P", partages: { presentation: { jeton: "d".repeat(24), portee: "document" } } }] };
+    const rendered = compileBarreDocument(runtime, data, "P", "presentation", context);
+    expect(rendered.html).toBe("<h1>Présentation</h1><p>la-barre-approches-v1</p>");
+  });
+
+  it("still reads no script outside app/, and none whose path leaves it", async () => {
+    const index = '<link rel="stylesheet" href="styles/base.css" />' + ["app/compilateur.js", "app/partage.js", "app/../depots/base.js",
+      "app/.cache/x.js", "app/a/b/c/d/trop-profond.js", "assets/review/x.js", "https://cdn.invalid/x.js", "app/application.js"]
+      .map((file) => `<script src="${file}"></script>`).join("") + '<script src="app/vue.js" defer></script>';
+    const asked = serveNative(index, "b".repeat(64));
+    await readBarreDocumentRuntime();
+    expect(asked).toEqual(["index.html", "app/compilateur.js", "app/partage.js"]);
   });
 });
