@@ -25,7 +25,11 @@ export async function readBarreDocumentRuntime(): Promise<Bundle> {
   if (!hash || !/^[a-f0-9]{64}$/.test(hash)) throw new Error("La version du moteur de document n’est pas disponible.");
   if (bundle?.hash === hash) return bundle;
   const index = await response.text();
-  const files = [...index.matchAll(/<script src="(app\/[a-zA-Z0-9_-]+\.js)"><\/script>/g)]
+  // Every script the page loads, in its order, one kept in a subfolder of app/ included: since
+  // 19 October La Barre loads app/ateliers/approches/raccord.js, whose APPROCHES_CONTEXT
+  // app/approches.js reads as it loads. Skipping it stopped every compilation.
+  // Each segment stays plain (no dot, no slash); barreUpstreamUrl checks them again.
+  const files = [...index.matchAll(/<script src="(app\/(?:[a-zA-Z0-9_-]+\/){0,3}[a-zA-Z0-9_-]+\.js)"><\/script>/g)]
     .map((m) => m[1]!).filter((f) => f !== "app/application.js");
   const styles = [...index.matchAll(/<link rel="stylesheet" href="(styles\/[a-zA-Z0-9_-]+\.css)"/g)].map((m) => m[1]!);
   if (!files.includes("app/compilateur.js") || !files.includes("app/partage.js") || !styles.length)
@@ -36,7 +40,7 @@ export async function readBarreDocumentRuntime(): Promise<Bundle> {
   return bundle;
 }
 
-const MEDIA = /\.(?:png|jpe?g|webp|gif|svg|mp4|webm|pdf)$/i;
+const MEDIA = /\.(?:png|jpe?g|webp|gif|svg|mp4|webm|mov|m4v|pdf)$/i;
 export function sharedMediaPath(raw: string): string | null {
   if (!raw || raw.includes("\\") || /[%\u0000-\u001f\u007f]/.test(raw)) return null;
   const rel = raw.replace(/^\/la-barre\//, "");

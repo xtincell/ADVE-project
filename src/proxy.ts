@@ -239,7 +239,12 @@ export const config = {
     // Canonical-domain redirect must run on every navigable path, not just
     // the legacy/protected ones below — otherwise `/`, `/intake`, etc. never
     // get canonicalized. Static assets + _next internals excluded.
-    "/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)",
+    // La Barre's writes are excluded too: Next copies the body of every request
+    // this proxy runs on and cuts that copy at `proxyClientMaxBodySize` (16 MiB),
+    // so an original film or a large saved base reached the route truncated.
+    // Nothing here applies to /la-barre/* but the canonical redirect (no legacy
+    // or protected prefix); the route itself checks session, role and origin.
+    "/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|la-barre/assets/review/|la-barre/depots/).*)",
     // Legacy redirect paths
     "/os/:path*",
     "/impulsion/:path*",

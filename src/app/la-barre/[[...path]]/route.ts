@@ -1,6 +1,6 @@
 import { auth } from "@/lib/auth/config";
 import { getOperatorContext } from "@/server/services/operator-isolation";
-import { barreUpstreamUrl, canAccessBarre } from "@/server/services/brand-node/barre-connection";
+import { barreRelayBody, barreRelayTimeout, barreUpstreamUrl, canAccessBarre } from "@/server/services/brand-node/barre-connection";
 import { getBarreBrandContext } from "@/server/services/brand-node/barre-context";
 import { barrePublicationInput, publishBarreDocument } from "@/server/services/brand-node/barre-document";
 import { barreReviewInput, receiveBarreCampaignReview } from "@/server/services/brand-node/barre-review";
@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ path?: string[] }> };
 const PRIVATE = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" };
 const READ_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"];
-const REQUEST_HEADERS = ["content-type", "range", "if-match", "if-none-match", "if-modified-since", "x-base"];
+// x-la-barre-taille: the size the workstation announces, which La Barre checks against what it received.
+const REQUEST_HEADERS = ["content-type", "range", "if-match", "if-none-match", "if-modified-since", "x-base", "x-la-barre-taille"];
 const message = (text: string, status: number) => new Response(text, { status, headers: PRIVATE });
 const page = (html: string, status: number) => new Response(html, { status, headers: { ...PRIVATE, ...ACCESS_PAGE_HEADERS } });
 
@@ -96,8 +97,9 @@ async function serve(request: Request, context: Context) {
   const readable = rel === "index.html" || /^(app|styles|corpus|sources|documents)\//.test(rel) ||
     (rel.startsWith("assets/") && !rel.startsWith("assets/production/")) ||
     /^depots\/[a-zA-Z0-9._-]+\.json$/.test(rel);
+  // Same media as La Barre's native server (servir.mjs, vignetteAutorisee): GIF and QuickTime films included.
   const writable = /^depots\/[a-zA-Z0-9._-]+\.json$/.test(rel) ||
-    /^assets\/review\/[a-zA-Z0-9._/-]+\.(jpg|jpeg|png|webp|mp4|webm|pdf)$/i.test(rel);
+    /^assets\/review\/[a-zA-Z0-9._/-]+\.(jpg|jpeg|png|webp|gif|mp4|webm|mov|m4v|pdf)$/i.test(rel);
   if (!readable || path.some((part) => part.startsWith(".") || /[%\\/\u0000-\u001f\u007f]/.test(part))) return message("Introuvable.", 404);
   if (!readOnly) {
     if (!["ADMIN", "OPERATOR"].includes(actor.role)) return message("L’enregistrement dans La Barre est pris en charge par votre équipe.", 403);
@@ -107,7 +109,8 @@ async function serve(request: Request, context: Context) {
   }
   if (!readOnly && /^depots\/[a-zA-Z0-9._-]+\.json$/.test(rel)) {
     // A saved base is attributed to the session: new entries are attested, existing attestations kept (ADR-0245).
-    try { return await saveBarreBase(request, path, actor, AbortSignal.any([request.signal, AbortSignal.timeout(60_000)])); }
+    // Its delay runs while the body still arrives: a base's ten minutes, not one (barreRelayTimeout).
+    try { return await saveBarreBase(request, path, actor, AbortSignal.any([request.signal, AbortSignal.timeout(barreRelayTimeout(rel))])); }
     catch { return message("La Barre est momentanément indisponible. Votre travail reste dans son outil d’origine.", 503); }
   }
   try {
@@ -119,9 +122,11 @@ async function serve(request: Request, context: Context) {
       if (value !== null) headers.set(key, value);
     }
     // Native revision checks and byte streams stay in La Barre. Never forward session cookies.
+    // The signal bounds the wait for the headers; the body carries the same deadline (barreRelayBody).
+    const delay = barreRelayTimeout(rel), deadline = Date.now() + delay;
     const options: RequestInit & { duplex?: "half" } = {
       method: request.method, headers, redirect: "error", cache: "no-store",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(delay)]),
       ...(!readOnly ? { body: request.body, duplex: "half" as const } : {}),
     };
     const upstream = await fetch(target, options);
@@ -130,7 +135,7 @@ async function serve(request: Request, context: Context) {
       const value = upstream.headers.get(key);
       if (value !== null) responseHeaders.set(key, value);
     }
-    return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: responseHeaders });
+    return new Response(request.method === "HEAD" ? null : barreRelayBody(upstream.body, deadline), { status: upstream.status, headers: responseHeaders });
   } catch {
     return message("La Barre est momentanément indisponible. Votre travail reste dans son outil d’origine.", 503);
   }
