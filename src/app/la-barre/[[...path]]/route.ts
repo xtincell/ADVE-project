@@ -5,6 +5,7 @@ import { getBarreBrandContext } from "@/server/services/brand-node/barre-context
 import { barrePublicationInput, publishBarreDocument } from "@/server/services/brand-node/barre-document";
 import { barreReviewInput, receiveBarreCampaignReview } from "@/server/services/brand-node/barre-review";
 import { barreClientReviewEnabled, barreRevueInput, publishBarreRevue } from "@/server/services/brand-node/barre-revue";
+import { serveBarreRevuePage } from "@/server/services/brand-node/barre-revue-page";
 import { barreActorDeclaration, saveBarreBase } from "@/server/services/brand-node/barre-attestation";
 import { ACCESS_PAGE_HEADERS, barreAccessPage, barreRequestKind } from "../access-page";
 
@@ -24,6 +25,8 @@ async function serve(request: Request, context: Context) {
   // Reuse the installation's Auth.js origin, never a caller-supplied forwarding header.
   const publicOrigin = new URL(process.env.AUTH_URL || process.env.NEXTAUTH_URL || request.url).origin;
   const { path = [] } = await context.params;
+  // The client's review page (ADR-0247): no account and no session, the token in its address is its only grant.
+  if (path[0] === "revue" && path.length > 1) return serveBarreRevuePage(request, path[1]!, path.slice(2));
   // A person reading a refusal gets a way in; a data request keeps its plain refusal.
   // The bare mount returns to the application itself, whose hash route the login keeps.
   const kind = barreRequestKind(request);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { asRow, asRows, asText } from "@/domain/portfolio-barre";
-import { barreUpstreamUrl } from "./barre-connection";
+import { barreReviewSecret, barreUpstreamUrl } from "./barre-connection";
 import { readBarreSnapshot } from "./workspace";
 
 export { BARRE_CLIENT_REVIEW, barreClientReviewEnabled } from "./barre-connection";
@@ -21,6 +21,18 @@ export { BARRE_CLIENT_REVIEW, barreClientReviewEnabled } from "./barre-connectio
 const TOKEN = /^[a-f0-9]{24}$/;
 const LINK_DAYS = 30;
 const DAY = 86_400_000;
+
+/** Exactly the shell La Barre's page expects: its scripts and style, no nonce, nothing else. */
+export const BARRE_REVIEW_SHELL = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pièce à valider</title><link rel="stylesheet" href="styles/revue-client.css"></head><body><main id="revue-client"></main><script src="app/epingle.js"></script><script src="app/revue-client.js"></script></body></html>';
+
+/** The only native files the public page may read, with the type they are served as. Never index.html, O or DEPOT. */
+export const BARRE_REVIEW_FILES: Readonly<Record<string, string>> = {
+  "app/epingle.js": "text/javascript; charset=utf-8",
+  "app/revue-client.js": "text/javascript; charset=utf-8",
+  "styles/revue-client.css": "text/css; charset=utf-8",
+  "styles/polices/asap-normal-latin.woff2": "font/woff2",
+  "styles/polices/asap-normal-latin-ext.woff2": "font/woff2",
+};
 
 // ————————————————————— The grant, read in La Barre's base —————————————————————
 
@@ -80,6 +92,12 @@ export type BarreReviewMedia =
   | { type: "video"; src: string; affiche?: string }
   | { type: "pages"; pages: string[] }
   | { type: "pdf"; src: string };
+
+/** The paths a published page may relay under `media/`, and nothing else. */
+export function barreReviewMediaPaths(media: BarreReviewMedia) {
+  if (media.type === "pages") return media.pages;
+  return media.type === "video" && media.affiche ? [media.src, media.affiche] : [media.src];
+}
 
 const VISUAL_FIELDS = ["vignette", "review", "hd", "original", "pages"] as const;
 type Visual = Partial<Record<(typeof VISUAL_FIELDS)[number], unknown>>;
@@ -276,3 +294,120 @@ export async function publishBarreRevue(input: z.infer<typeof barreRevueInput>):
   }
   throw new Error("La page du client n’a pas été reçue par La Barre.");
 }
+
+/** The link alone, read again in the base: what an answer needs before it is relayed. */
+export async function currentBarreRevueGrant(token: string): Promise<BarreReviewGrantResult> {
+  if (!TOKEN.test(token)) return { state: "unknown" };
+  return barreRevueGrant((await readBarreSnapshot({ fresh: true })).data, token);
+}
+
+export type BarreReviewPage =
+  | { state: "active"; grant: BarreReviewGrant; packet: BarreReviewPacket }
+  | { state: "unknown" | "unpublished" | "revoked" | "expired"; expiresAt?: string };
+
+/**
+ * The page a client opens, on every public request: the link read again in the
+ * base (absent, ambiguous, revoked or expired: no page), then the page published
+ * for that exact version. No actor, pillar or corpus is read here.
+ */
+export async function readPublishedBarreRevue(token: string): Promise<BarreReviewPage> {
+  if (!TOKEN.test(token)) return { state: "unknown" };
+  const source = await readBarreSnapshot({ fresh: true });
+  const grant = barreRevueGrant(source.data, token);
+  if (grant.state === "unknown" || grant.state === "ambiguous") return { state: "unknown" };
+  if (grant.state !== "active") return { state: grant.state, expiresAt: grant.expiresAt };
+  const saved = await readPacket(token);
+  if (!saved?.packet || saved.packet.version !== grant.version) return { state: "unpublished" };
+  // The base, not the stored page, says how long the link lasts and what this link already sent.
+  return { state: "active", grant, packet: { ...saved.packet, expire_le: grant.expiresAt,
+    points: barreReviewPoints(grant.livrable, grant.version, token) } };
+}
+
+// ————————————————————— The client's answer —————————————————————
+
+const point = z.object({
+  x: z.number().min(0).max(100).nullish(), y: z.number().min(0).max(100).nullish(),
+  page: z.number().int().min(1).max(1_000).nullish(), instant: z.number().min(0).max(86_400).nullish(),
+  texte: z.string().max(2_000).refine((t) => t.trim().length > 0),
+}).refine((p) => (p.x != null && p.y != null) || p.instant != null)
+  .refine((p) => (p.x == null) === (p.y == null));
+/**
+ * What the page posts (app/revue-client.js), held to the native server's bounds.
+ * The link's token is never read from this body: the route adds the one of its address.
+ */
+export const barreReviewResponseInput = z.object({
+  reponseId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/), decision: z.enum(["valide", "modifs"]),
+  nom: z.string().max(200).transform((n) => n.trim()).pipe(z.string().min(1).max(80)),
+  texte: z.string().max(2_000).nullish(), version: z.number().int().min(1).nullish(),
+  points: z.array(point).max(30).nullish(),
+}).refine((r) => r.decision !== "modifs" || Boolean(r.texte?.trim()) || Boolean(r.points?.length));
+export const BARRE_REVIEW_BODY_MAX = 64 * 1024;
+
+/** Public sentences only: what the native server writes in `quoi` can name internal identifiers. */
+const ANSWER_REFUSALS: Record<number, string> = {
+  400: "Votre réponse n’a pas été acceptée. Vérifiez votre nom et vos remarques, puis réessayez.",
+  404: "Ce lien n’est plus valable. Demandez un nouveau lien à l’agence.",
+  409: "Votre réponse n’a pas pu être enregistrée. Demandez un nouveau lien à l’agence.",
+  410: "Ce lien n’est plus valable. Demandez un nouveau lien à l’agence.",
+  413: "Votre réponse est trop longue. Raccourcissez vos remarques, puis réessayez.",
+};
+const UNAVAILABLE = "Votre réponse n’est pas partie : le service est momentanément indisponible. Réessayez dans un instant ; rien de ce que vous avez écrit n’est perdu.";
+
+/**
+ * Relay one answer to La Barre's native server, which checks the link again, writes
+ * the answer under its lock and recognises a replayed `reponseId`. The client gets the
+ * native status, and of its JSON only `ok`, `code`, `recu_le`, `versionDepassee` and
+ * `dejaRecu`. A refusal that says the two servers are not set up together (401, 403,
+ * 405) is the installation's, not the client's: 503.
+ */
+export async function relayBarreRevueResponse(token: string, answer: z.infer<typeof barreReviewResponseInput>): Promise<BarreRevueResponse> {
+  const secret = barreReviewSecret();
+  if (!secret) return { status: 503, body: { ok: false, code: "ROUTE_FERMEE", quoi: UNAVAILABLE } };
+  const response = await fetch(barreUpstreamUrl(["revue-client", "reponse"]), {
+    method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15_000),
+    headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...answer, jeton: token }),
+  });
+  const native = asRow(await response.json().catch(() => ({})));
+  if (response.ok && native.ok === true) {
+    return { status: 200, body: { ok: true, recu_le: typeof native.recu_le === "string" ? native.recu_le : null,
+      versionDepassee: native.versionDepassee === true, ...(native.dejaRecu === true ? { dejaRecu: true } : {}) } };
+  }
+  const code = typeof native.code === "string" && /^[A-Z_]{1,40}$/.test(native.code) ? native.code : "REPONSE_REFUSEE";
+  if ([401, 403, 405].includes(response.status) || response.status >= 500 || response.ok) {
+    console.warn(`[la-barre] réponse de revue refusée par le serveur natif : ${response.status} ${code}`);
+    return { status: 503, body: { ok: false, code: "RELAIS_INDISPONIBLE", quoi: UNAVAILABLE } };
+  }
+  return { status: response.status, body: { ok: false, code, quoi: ANSWER_REFUSALS[response.status] ?? ANSWER_REFUSALS[400] } };
+}
+
+// ————————————————————— Sending limits —————————————————————
+
+/**
+ * Process-local sliding windows (no model, no migration). With several instances,
+ * each keeps its own count; the native server still writes a replayed answer once.
+ */
+const windows = new Map<string, number[]>();
+const WINDOW_KEYS = 10_000;
+export const BARRE_REVIEW_LIMITS = {
+  /** Every public request of one address: a page, its five files, its data and a film's ranges. */
+  request: { limit: 300, windowMs: 60_000 },
+  /** Answers from one address. */
+  answerFromAddress: { limit: 10, windowMs: 60_000 },
+  /** Answers through one link: several people at the client may answer, and retry. */
+  answerThroughLink: { limit: 30, windowMs: 3_600_000 },
+} as const;
+/** Take one unit of budget; the seconds to wait when the window is full, else 0. */
+export function takeBarreReviewBudget(key: string, rule: { limit: number; windowMs: number }, now = Date.now()) {
+  const hits = (windows.get(key) ?? []).filter((t) => t > now - rule.windowMs);
+  windows.delete(key);
+  if (hits.length >= rule.limit) {
+    windows.set(key, hits);
+    return Math.max(1, Math.ceil((hits[0]! + rule.windowMs - now) / 1_000));
+  }
+  hits.push(now);
+  windows.set(key, hits);
+  if (windows.size > WINDOW_KEYS) windows.delete(windows.keys().next().value!);
+  return 0;
+}
+export function resetBarreReviewBudgets() { windows.clear(); }
