@@ -4,6 +4,8 @@ import { barreRelayBody, barreRelayTimeout, barreUpstreamUrl, canAccessBarre } f
 import { getBarreBrandContext } from "@/server/services/brand-node/barre-context";
 import { barrePublicationInput, publishBarreDocument } from "@/server/services/brand-node/barre-document";
 import { barreReviewInput, receiveBarreCampaignReview } from "@/server/services/brand-node/barre-review";
+import { barreClientReviewEnabled, barreRevueInput, publishBarreRevue } from "@/server/services/brand-node/barre-revue";
+import { serveBarreRevuePage } from "@/server/services/brand-node/barre-revue-page";
 import { barreActorDeclaration, saveBarreBase } from "@/server/services/brand-node/barre-attestation";
 import { ACCESS_PAGE_HEADERS, barreAccessPage, barreRequestKind } from "../access-page";
 
@@ -23,6 +25,8 @@ async function serve(request: Request, context: Context) {
   // Reuse the installation's Auth.js origin, never a caller-supplied forwarding header.
   const publicOrigin = new URL(process.env.AUTH_URL || process.env.NEXTAUTH_URL || request.url).origin;
   const { path = [] } = await context.params;
+  // The client's review page (ADR-0247): no account and no session, the token in its address is its only grant.
+  if (path[0] === "revue" && path.length > 1) return serveBarreRevuePage(request, path[1]!, path.slice(2));
   // A person reading a refusal gets a way in; a data request keeps its plain refusal.
   // The bare mount returns to the application itself, whose hash route the login keeps.
   const kind = barreRequestKind(request);
@@ -71,6 +75,27 @@ async function serve(request: Request, context: Context) {
       return Response.json(await publishBarreDocument(input.data, actor), { headers: PRIVATE });
     } catch {
       return Response.json({ quoi: "La publication n’a pas été reçue. Votre travail reste dans son dossier ; reprenez le même lien." }, { status: 503, headers: PRIVATE });
+    }
+  }
+  if (rel === "revue") {
+    // The client's page for one piece and one version (ADR-0247). Same guard as a publication;
+    // the link itself is read again in La Barre's saved base, never taken from this request.
+    if (request.method !== "POST") return message("Envoyez la pièce au client depuis sa fiche, dans La Barre.", 405);
+    if (!["ADMIN", "OPERATOR"].includes(actor.role)) return Response.json({ code: "ROLE_REFUSED", quoi: "L’envoi au client est pris en charge par votre équipe." }, { status: 403, headers: PRIVATE });
+    if (request.headers.get("origin") !== publicOrigin) return Response.json({ code: "ORIGIN_REFUSED", quoi: "Ouvrez La Barre pour envoyer cette pièce au client." }, { status: 403, headers: PRIVATE });
+    if (!barreClientReviewEnabled()) return Response.json({ code: "CLIENT_REVIEW_CLOSED", quoi: "Le lien client n’est pas encore ouvert sur cette installation de La Fusée." }, { status: 503, headers: PRIVATE });
+    try {
+      if (Number(request.headers.get("content-length") || 0) > 2_048) return Response.json({ code: "TOO_LARGE", quoi: "Demande trop volumineuse." }, { status: 413, headers: PRIVATE });
+      const text = await request.text();
+      if (text.length > 2_048) return Response.json({ code: "TOO_LARGE", quoi: "Demande trop volumineuse." }, { status: 413, headers: PRIVATE });
+      let body: unknown;
+      try { body = JSON.parse(text); } catch { body = null; }
+      const input = barreRevueInput.safeParse(body);
+      if (!input.success) return Response.json({ code: "REQUEST_INVALID", quoi: "Le lien à publier n’est pas reconnu." }, { status: 400, headers: PRIVATE });
+      const published = await publishBarreRevue(input.data);
+      return Response.json(published.body, { status: published.status, headers: PRIVATE });
+    } catch {
+      return Response.json({ code: "PUBLICATION_FAILED", quoi: "La page du client n’a pas été publiée. Le lien reste dans la pièce ; copiez-le de nouveau dans un instant." }, { status: 503, headers: PRIVATE });
     }
   }
   if (rel === "bilan") {

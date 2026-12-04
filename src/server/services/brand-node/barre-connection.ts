@@ -88,6 +88,20 @@ export function barreRelayBody(body: ReadableStream<Uint8Array> | null, deadline
   });
 }
 
+/**
+ * The client review link (ADR-0247): La Fusée relays a client's answer to La Barre's
+ * native server (`POST /revue-client/reponse`) with this machine secret, the same on
+ * both sides. Below 32 characters it is absent: La Fusée does not declare the
+ * capability, and the native route stays closed (503) on its side. Order: the native
+ * server first, then the secret on both applications, then this declaration.
+ */
+export const BARRE_CLIENT_REVIEW = "CLIENT_REVIEW_V1" as const;
+export function barreReviewSecret() {
+  const secret = process.env.BARRE_REVUE_TOKEN ?? "";
+  return secret.length >= 32 ? secret : null;
+}
+export const barreClientReviewEnabled = () => barreReviewSecret() !== null;
+
 /** Business source identity stays stable across a deployment's restoration. */
 export function barreBinding() {
   const instance = process.env.PORTFOLIO_BARRE_INSTANCE ?? PORTFOLIO_BARRE_INSTANCE;

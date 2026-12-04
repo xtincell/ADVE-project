@@ -4,7 +4,7 @@ import type { BarreBrandContext } from "@/domain/barre-brand-context";
 import { BARRE_CAMPAIGN_REVIEW_RECEPTION } from "@/domain/barre-campaign-review";
 import { inspectPortfolioReferences, isBarreReference } from "@/domain/portfolio-reference";
 import { canAccessStrategy } from "@/server/services/operator-isolation";
-import { barreBinding } from "./barre-connection";
+import { BARRE_CLIENT_REVIEW, barreBinding, barreClientReviewEnabled } from "./barre-connection";
 import { pillarPreciseFields } from "@/server/services/seshat/context-store/oracle-augment";
 
 type Actor = Parameters<typeof canAccessStrategy>[1];
@@ -68,7 +68,10 @@ export async function resolveBarreBrands(actor: Actor, brandIds: string[]) {
 
 export async function getBarreBrandContext(actor: Actor, brandIds?: string[]): Promise<BarreBrandContext> {
   const result: BarreBrandContext = { generatedAt: new Date().toISOString(), sharingMode: "DOCUMENT_V2",
-    campaignReviewReception: BARRE_CAMPAIGN_REVIEW_RECEPTION, choices: [], brands: {}, issues: [] };
+    campaignReviewReception: BARRE_CAMPAIGN_REVIEW_RECEPTION,
+    // The client review link is declared once its machine secret is set here (ADR-0247).
+    ...(barreClientReviewEnabled() ? { clientReview: BARRE_CLIENT_REVIEW } : {}),
+    choices: [], brands: {}, issues: [] };
   const { choices, resolved, issues } = await resolveBarreBrandNodes(actor, brandIds);
   result.choices = choices;
   result.issues.push(...issues);
