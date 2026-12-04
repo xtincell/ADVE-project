@@ -24,17 +24,24 @@ export function barreUpstreamUrl(path: string[]) {
  * a BAT PDF) is read back by a video player or sent from a slow uplink: a
  * minute cuts it. So is a proof (the PDF of a delivery note, a signed BAT),
  * which La Barre accepts up to 24 MB. Only `assets/review/originaux/` and
- * `assets/review/preuves/` get a long delay; everything else keeps 60 s. The
- * team's route allows one hour (La Barre's own reception delay). It fully
- * applies to reading: a send is first bounded by Next's Node server, which
- * ends any request body still arriving after 300 s (`requestTimeout`, not set
- * by the standalone server), and by the entry proxy's read timeout. A shared
- * link has no session and only reads, by ranges: ten minutes.
+ * `assets/review/preuves/` get a long delay. The team's route allows one hour
+ * (La Barre's own reception delay). It fully applies to reading: a send is
+ * first bounded by Next's Node server, which ends any request body still
+ * arriving after 300 s (`requestTimeout`, not set by the standalone server),
+ * and by the entry proxy's read timeout. A shared link has no session and only
+ * reads, by ranges: ten minutes.
+ *
+ * A base (`depots/<name>.json`, up to 24 MB) is read whole by `fetch` on the
+ * workstation, which does not resume a cut body the way a video player does:
+ * the team's route gives it ten minutes (about 70 MB at 1 Mbit/s), not one.
+ * A shared link never reads a base. Everything else keeps 60 s.
  */
 export const BARRE_RELAY_TIMEOUT_MS = 60_000;
 export const BARRE_ORIGINAL_TIMEOUT_MS = 3_600_000;
 export const BARRE_SHARED_ORIGINAL_TIMEOUT_MS = 600_000;
+export const BARRE_BASE_TIMEOUT_MS = 600_000;
 export function barreRelayTimeout(rel: string, reader: "team" | "shared" = "team") {
+  if (reader === "team" && /^depots\/[a-zA-Z0-9._-]+\.json$/.test(rel)) return BARRE_BASE_TIMEOUT_MS;
   if (!/^assets\/review\/(?:originaux|preuves)\/[^/]+$/.test(rel)) return BARRE_RELAY_TIMEOUT_MS;
   return reader === "shared" ? BARRE_SHARED_ORIGINAL_TIMEOUT_MS : BARRE_ORIGINAL_TIMEOUT_MS;
 }

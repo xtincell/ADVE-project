@@ -25,7 +25,8 @@ ADR-0216, 486 livrée le 16 octobre : session native, source privée et redirect
 
 ## Originaux de La Barre (S5a, v6.27.592)
 
-- Le relais écrit aussi les GIF et les films `.mov` et `.m4v` sous `assets/review/`. Il laisse une heure à un fichier de `assets/review/originaux/` ou de `assets/review/preuves/` par la route de l’équipe ; dix minutes par un lien partagé, qui n’a pas de session et ne fait que lire ; une minute ailleurs. Le corps relayé porte cette échéance jusqu’au bout (`barreRelayBody`). Il relaie `X-La-Barre-Taille`.
+- Le relais écrit aussi les GIF et les films `.mov` et `.m4v` sous `assets/review/`. Il laisse une heure à un fichier de `assets/review/originaux/` ou de `assets/review/preuves/` par la route de l’équipe ; dix minutes par un lien partagé, qui n’a pas de session et ne fait que lire ; dix minutes pour lire ou enregistrer une base (`depots/*.json`) par la route de l’équipe, car `fetch` ne reprend pas un corps coupé ; une minute ailleurs. Le corps relayé porte cette échéance jusqu’au bout (`barreRelayBody`). Il relaie `X-La-Barre-Taille`.
+- Au déploiement, relever la taille réelle des bases du serveur natif (`depots/`) : dix minutes laissent passer environ 70 Mo à 1 Mbit/s en descente.
 - Les écritures de La Barre (`/la-barre/assets/review/`, `/la-barre/depots/`) ne passent pas par le proxy de Next (`src/proxy.ts`) : il tronquerait leur corps à 16 Mo (`proxyClientMaxBodySize`, 1 Mo = 1 048 576 octets). Ne pas relever cette limite pour elles : la copie est tenue en mémoire.
 - Ordre : ce publisher d’abord, le serveur natif `adoption/21-fichiers` ensuite.
 - Publication de documents : le compilateur charge tous les scripts de `index.html` dans leur ordre, sous-dossiers de `app/` compris (`app/ateliers/approches/raccord.js` depuis le 19 octobre). Avant cette version, toute publication répondait 503 depuis la livraison de La Barre du 19 octobre ; après le déploiement, republier un document depuis son dossier pour le constater.

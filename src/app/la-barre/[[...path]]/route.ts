@@ -109,7 +109,8 @@ async function serve(request: Request, context: Context) {
   }
   if (!readOnly && /^depots\/[a-zA-Z0-9._-]+\.json$/.test(rel)) {
     // A saved base is attributed to the session: new entries are attested, existing attestations kept (ADR-0245).
-    try { return await saveBarreBase(request, path, actor, AbortSignal.any([request.signal, AbortSignal.timeout(60_000)])); }
+    // Its delay runs while the body still arrives: a base's ten minutes, not one (barreRelayTimeout).
+    try { return await saveBarreBase(request, path, actor, AbortSignal.any([request.signal, AbortSignal.timeout(barreRelayTimeout(rel))])); }
     catch { return message("La Barre est momentanément indisponible. Votre travail reste dans son outil d’origine.", 503); }
   }
   try {

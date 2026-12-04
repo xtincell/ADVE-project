@@ -6,6 +6,8 @@
  * suivre (contrainte C-6 du plan) : mêmes formats, la taille transmise, et un
  * délai long pour `assets/review/originaux/` et `assets/review/preuves/` seulement :
  * une heure pour l’équipe, dix minutes pour un lien partagé, qui ne fait que lire.
+ * Une base (`depots/*.json`) se lit d’un bloc par `fetch`, qui ne reprend pas un
+ * corps coupé : dix minutes par la route de l’équipe.
  */
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +21,7 @@ vi.mock("@/server/services/brand-node/barre-document", async (original) => ({
 }));
 import { GET, PUT } from "@/app/la-barre/[[...path]]/route";
 import { GET as GET_SHARED } from "@/app/la-barre/partage/[token]/[[...path]]/route";
-import { BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, BARRE_SHARED_ORIGINAL_TIMEOUT_MS, barreRelayBody, barreRelayTimeout } from "@/server/services/brand-node/barre-connection";
+import { BARRE_BASE_TIMEOUT_MS, BARRE_ORIGINAL_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, BARRE_SHARED_ORIGINAL_TIMEOUT_MS, barreRelayBody, barreRelayTimeout } from "@/server/services/brand-node/barre-connection";
 import { cleanBarreDocument, sharedMediaPath } from "@/server/services/brand-node/barre-document-runtime";
 
 const ORIGIN = "https://workspace.example";
@@ -93,10 +95,19 @@ describe("La Barre originals through the relay", () => {
       expect(barreRelayTimeout(rel, "shared")).toBe(BARRE_SHARED_ORIGINAL_TIMEOUT_MS);
     }
     for (const rel of ["assets/review/originaux/sous/a.mov", "assets/review/originaux-faux/a.mov", "assets/review/preuves/sous/a.pdf",
-      "assets/review/preuves-faux/a.pdf", "assets/review/livrables/L-1-f-a.jpg", "assets/review/a.mov", "depots/base.json"]) {
+      "assets/review/preuves-faux/a.pdf", "assets/review/livrables/L-1-f-a.jpg", "assets/review/a.mov", "depots/sous/base.json", "depots/base.json.bak"]) {
       expect(barreRelayTimeout(rel)).toBe(BARRE_RELAY_TIMEOUT_MS);
       expect(barreRelayTimeout(rel, "shared")).toBe(BARRE_RELAY_TIMEOUT_MS);
     }
+  });
+
+  it("gives the team ten minutes to read or save a base, which fetch does not resume once cut", async () => {
+    // A base of 24 MB read at 1 Mbit/s takes more than three minutes: a minute cut it, and the workstation does not resume it.
+    expect([barreRelayTimeout("depots/base.json"), barreRelayTimeout("depots/base.json", "shared"), BARRE_BASE_TIMEOUT_MS])
+      .toEqual([BARRE_BASE_TIMEOUT_MS, BARRE_RELAY_TIMEOUT_MS, 600_000]);
+    await GET(new Request(`${ORIGIN}/la-barre/depots/base.json`), context("depots/base.json"));
+    await put("depots/base.json", { "content-type": "application/json" }, "{}");
+    expect(delays).toEqual([BARRE_BASE_TIMEOUT_MS, BARRE_BASE_TIMEOUT_MS]);
   });
 });
 
