@@ -128,31 +128,82 @@ describe("La Barre originals in a shared document", () => {
     expect([BARRE_SHARED_ORIGINAL_TIMEOUT_MS < BARRE_ORIGINAL_TIMEOUT_MS, BARRE_SHARED_ORIGINAL_TIMEOUT_MS]).toEqual([true, 600_000]);
   });
 
+  const UNREADABLE = "Ce film ne se lit pas dans ce navigateur. Demandez à l’agence une version en .mp4, ou réessayez depuis ce même lien.";
+  const INTERRUPTED = "La lecture du film a été interrompue. Réessayez depuis ce même lien.";
+  async function sharedPage(html: string) {
+    mocks.published.mockResolvedValue({ stylePaths: [], mediaPaths: [], publishedAt: new Date().toISOString(), html });
+    const response = await GET_SHARED(new Request(`${ORIGIN}/la-barre/partage/${token}/document`), { params: Promise.resolve({ token, path: ["document"] }) });
+    return { response, page: await response.text() };
+  }
+  // JSDOM loads no media: the state a browser would have reached before the script ran is set by hand.
+  type Failed = { error?: { code: number }; networkState?: number };
+  const open = (page: string, failed: (video: HTMLVideoElement) => Failed = () => ({})) => new JSDOM(page, {
+    runScripts: "dangerously",
+    beforeParse(window) {
+      for (const key of ["error", "networkState"] as const) {
+        Object.defineProperty(window.HTMLMediaElement.prototype, key, {
+          configurable: true, get(this: HTMLVideoElement) { return failed(this)[key] ?? (key === "error" ? null : 1); },
+        });
+      }
+    },
+  });
+  const said = (document: Document) => [...document.querySelectorAll(".pt-film-illisible")]
+    .map((p) => [p.previousElementSibling?.getAttribute("data-film"), p.textContent, p.getAttribute("role")]);
+
   it("says, under a film the browser cannot play, what to ask the agency for", async () => {
     // A ProRes .mov plays in Safari only: elsewhere the player stays dead, without a word.
-    mocks.published.mockResolvedValue({ stylePaths: [], mediaPaths: [], publishedAt: new Date().toISOString(),
-      html: '<video src="media/assets/review/originaux/L-1-f-a.mov"></video><p>Suite</p>' +
-        '<video><source src="media/assets/review/originaux/L-1-f-b.mov"><source src="media/assets/review/originaux/L-1-f-b.m4v"></video>' });
-    const response = await GET_SHARED(new Request(`${ORIGIN}/la-barre/partage/${token}/document`), { params: Promise.resolve({ token, path: ["document"] }) });
-    const page = await response.text();
+    const { response, page } = await sharedPage('<video data-film="a" src="media/assets/review/originaux/L-1-f-a.mov"></video><p>Suite</p>' +
+      '<video data-film="b"><source src="media/assets/review/originaux/L-1-f-b.mov"><source src="media/assets/review/originaux/L-1-f-b.m4v"></video>');
     const nonce = /script-src 'nonce-([^']+)'/.exec(response.headers.get("content-security-policy") ?? "")?.[1];
     expect(page.match(/<script\b[^>]*>/g)).toEqual([`<script nonce="${nonce}">`]);
-    const dom = new JSDOM(page, { runScripts: "dangerously" });
+    const dom = open(page);
     try {
       const { document, Event } = dom.window;
       const [film, other] = [...document.querySelectorAll("video")];
       const [first, last] = [...other!.querySelectorAll("source")];
+      Object.defineProperty(film, "error", { value: { code: 4 } });
       film!.dispatchEvent(new Event("error"));
       film!.dispatchEvent(new Event("error"));
       first!.dispatchEvent(new Event("error"));
       expect(other!.nextElementSibling).toBeNull();
       last!.dispatchEvent(new Event("error"));
-      const said = [...document.querySelectorAll(".pt-film-illisible")];
-      expect(said.map((p) => [p.previousElementSibling, p.textContent, p.getAttribute("role")])).toEqual([
-        [film, "Ce film ne se lit pas dans ce navigateur. Demandez à l’agence une version en .mp4, ou réessayez depuis ce même lien.", "status"],
-        [other, "Ce film ne se lit pas dans ce navigateur. Demandez à l’agence une version en .mp4, ou réessayez depuis ce même lien.", "status"],
-      ]);
+      expect(said(document)).toEqual([["a", UNREADABLE, "status"], ["b", UNREADABLE, "status"]]);
     } finally { dom.window.close(); }
+  });
+
+  it("tells a cut reading from a format the browser refuses", async () => {
+    // The link's ten minutes or an unsteady connection end in MEDIA_ERR_NETWORK (2) or MEDIA_ERR_DECODE (3), not in a format.
+    const { page } = await sharedPage('<video data-film="reseau" src="media/a.mov"></video><video data-film="decodage" src="media/b.mov"></video><video data-film="format" src="media/c.mov"></video>');
+    const dom = open(page);
+    try {
+      const { document, Event } = dom.window;
+      [2, 3, 4].forEach((code, i) => {
+        const video = document.querySelectorAll("video")[i]!;
+        Object.defineProperty(video, "error", { value: { code } });
+        video.dispatchEvent(new Event("error"));
+      });
+      expect(said(document)).toEqual([["reseau", INTERRUPTED, "status"], ["decodage", INTERRUPTED, "status"], ["format", UNREADABLE, "status"]]);
+    } finally { dom.window.close(); }
+  });
+
+  it("catches up a film that failed before the script ran, every source included", async () => {
+    // Once every <source> has failed, `error` stays null: only NETWORK_NO_SOURCE (3) tells it.
+    const { page } = await sharedPage('<video data-film="sources"><source src="media/a.mov"><source src="media/a.m4v"></video>' +
+      '<video data-film="coupe" src="media/b.mov"></video><video data-film="format" src="media/c.mov"></video>' +
+      '<video data-film="lu" src="media/d.mp4"></video><video data-film="vide"></video>');
+    const dom = open(page, (video) => ({
+      sources: { networkState: 3 }, coupe: { error: { code: 2 }, networkState: 3 }, format: { error: { code: 4 }, networkState: 3 },
+      vide: { networkState: 3 },
+    } as Record<string, Failed>)[video.getAttribute("data-film")!] ?? {});
+    try {
+      expect(said(dom.window.document)).toEqual([["sources", UNREADABLE, "status"], ["coupe", INTERRUPTED, "status"], ["format", UNREADABLE, "status"]]);
+    } finally { dom.window.close(); }
+  });
+
+  it("keeps the sentence off paper, as La Barre's print style keeps the film off", async () => {
+    const { response, page } = await sharedPage('<video data-film="a" src="media/a.mov"></video>');
+    expect(page).toContain("<style>@media print{.pt-film-illisible{display:none}}</style></head>");
+    expect(response.headers.get("content-security-policy")).toContain("style-src 'self' 'unsafe-inline'");
   });
 });
 
