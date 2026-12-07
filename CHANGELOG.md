@@ -1,3 +1,13 @@
+## v6.27.594 — feat(la-barre): relayer le moteur de La Barre (2026-12-07)
+
+**Rédiger la plateforme d’une gamme depuis sa mission, dans La Barre en ligne. Le moteur (Codex, compte ChatGPT de l’agence) tourne sur le serveur de La Barre ; La Fusée relaie ses routes après la session, en Bearer `BARRE_MOTEUR_TOKEN`. ADR-0248, contrat de La Barre `adoption/31-moteur-serveur`.**
+
+- `GET ingestion/etat` (équipe), `POST ingestion/marque` (ADMIN ou OPERATOR, même origine, 30 Mo au plus ; rend une tâche), `GET ingestion/tache/<uuid>`, `GET`/`POST moteur/connexion` (ADMIN : connexion par code d’OpenAI).
+- Sans `BARRE_MOTEUR_TOKEN` (32 caractères au moins) : le moteur se dit non relié, le reste répond 503, rien n’est joint. Ni cookie ni en-tête de la personne n’est relayé ; 30 s par appel ; La Barre injoignable : 503.
+- Aucun modèle, migration, Intent, rôle ni permission ; aucun appel de modèle depuis La Fusée.
+- Ordre : serveur natif d’abord, puis le secret sur les deux applications (accord d’Alexandre), puis cette version, puis la connexion du moteur par un administrateur. `.env.example` et `docs/deploy/LA-BARRE-SESSION.md` à jour.
+- Tests : `tests/unit/portfolio/barre-moteur.test.ts` (9 cas). Recette locale du 7 décembre : rédaction réelle de la plateforme d’une gamme depuis le cadrage d’une mission par le serveur natif de La Barre et Codex 0.174.0.
+
 ## v6.27.593 — feat(la-barre): ouvrir au client la page de revue d’une pièce et relayer sa réponse (2026-12-04)
 
 **Audit d’adoption de La Barre du 26 novembre, chantier S2b (constats benchmark-adoption-1, friction-parcours-2 et fond-metier-2) : le client regardait les pièces en JPEG sur WhatsApp et répondait sur WhatsApp ; l’agence recopiait ses réponses dans La Barre, ou ne les recopiait pas. Côté La Barre (`adoption/22-boucle-client-natif` @1590472), le poste crée un lien par pièce et par version et le serveur natif range la réponse ; cette version sert la page au client et relaie sa réponse. ADR-0247, contrat de La Barre aligné champ par champ.**
