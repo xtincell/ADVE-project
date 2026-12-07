@@ -45,4 +45,13 @@ ADR-0216, 486 livrée le 16 octobre : session native, source privée et redirect
 - Débit : 300 requêtes par minute et 10 réponses par minute par adresse, 30 réponses par heure par lien (429 au-delà), comptés par processus. L’adresse vient de `cf-connecting-ip`, `x-real-ip` ou du premier `x-forwarded-for`, comme le scoreur public.
 - Retour arrière : retirer `BARRE_REVUE_TOKEN` de La Fusée ferme la page et la publication sans rien effacer ; les réponses déjà rangées restent dans la base de La Barre, lisibles par sa version de `main` (champs imbriqués et facultatifs).
 
+## Moteur de La Barre (v6.27.594)
+
+- Le moteur lit un document de marque ou rédige la plateforme d’une gamme depuis le cadrage de sa mission. C’est Codex, sur le serveur de La Barre, connecté au compte ChatGPT de l’agence. [ADR-0248](../governance/adr/0248-barre-engine-relay.md).
+- `BARRE_MOTEUR_TOKEN` : secret machine d’au moins 32 caractères, le même sur cette application et sur le serveur natif. Runtime uniquement, jamais dans le dépôt ni dans un journal.
+- Ordre : le serveur natif `adoption/31-moteur-serveur` d’abord, puis le secret sur les deux applications Coolify et les deux redémarrées, puis cette version. Accord d’Alexandre requis pour poser le secret.
+- Connexion : un administrateur ouvre une marque dans La Barre, « Importer des informations », « Connecter le moteur », puis saisit chez OpenAI le code affiché (15 minutes), avec le compte ChatGPT de l’agence. Ne jamais copier sur le serveur le fichier de connexion d’un poste.
+- Vérifier : connecté avec un compte d’équipe, `/la-barre/ingestion/etat` répond `"ok":true` ; sans session, il garde son 401.
+- Retour arrière : retirer `BARRE_MOTEUR_TOKEN` de La Fusée ferme le moteur sans rien effacer.
+
 La délégation fine par campagne/client, les anciens PDF locaux datés, éditions/médias/masters/droits, les véritables accords, autres IP et rotation Supabase restent ouverts. Une publication n’est pas une validation client ou un onboarding entier ; ce montage ne reçoit pas l’isolation de toute la flotte. [ADR-0217](../governance/adr/0217-barre-brand-readers-and-document-publication.md).

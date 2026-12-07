@@ -7,6 +7,7 @@ import { barreReviewInput, receiveBarreCampaignReview } from "@/server/services/
 import { barreClientReviewEnabled, barreRevueInput, publishBarreRevue } from "@/server/services/brand-node/barre-revue";
 import { serveBarreRevuePage } from "@/server/services/brand-node/barre-revue-page";
 import { barreActorDeclaration, saveBarreBase } from "@/server/services/brand-node/barre-attestation";
+import { isBarreEnginePath, relayBarreEngine } from "@/server/services/brand-node/barre-moteur";
 import { ACCESS_PAGE_HEADERS, barreAccessPage, barreRequestKind } from "../access-page";
 
 export const runtime = "nodejs";
@@ -51,6 +52,8 @@ async function serve(request: Request, context: Context) {
   if (!path.length) return new Response(null, { status: 307, headers: { ...PRIVATE, Location: "/la-barre/index.html" } });
   const rel = path.join("/");
   const readOnly = request.method === "GET" || request.method === "HEAD";
+  // La Barre's engine (reading a document, drafting a platform, signing the engine in): its own guards.
+  if (isBarreEnginePath(path)) return relayBarreEngine(request, path, actor, publicOrigin);
   if (rel === "contexte.json" && readOnly) {
     const ids = new URL(request.url).searchParams.getAll("brand");
     if (ids.length > 200 || ids.some((id) => !/^[a-zA-Z0-9_-]{1,200}$/.test(id))) return message("Les références demandées ne sont pas reconnues.", 400);
